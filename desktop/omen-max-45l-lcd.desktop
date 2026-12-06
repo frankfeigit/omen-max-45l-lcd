@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=OMEN MAX 45L LCD Control
+Comment=Control the CPU cooler round LCD display on HP OMEN MAX 45L
+Exec=/usr/local/bin/omen-lcd gui
+Icon=video-display
+Terminal=false
+Categories=Settings;HardwareSettings;System;Monitor;
+Keywords=lcd;cooler;aio;pump;omen;hp;temperature;monitor;

@@ -1,0 +1,3 @@
+# HP OMEN MAX 45L (GT23-0xxx) CPU Cooler LCD-PUMP (USB 03f0:7397)
+# Grants non-root access to the HID raw interface for the logged-in user and plugdev group.
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="03f0", ATTRS{idProduct}=="7397", MODE="0660", GROUP="plugdev", TAG+="uaccess"
