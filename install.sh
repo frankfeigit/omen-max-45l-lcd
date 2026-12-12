@@ -36,8 +36,10 @@ TARGET_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
 
 if [[ $UNINSTALL -eq 1 ]]; then
     echo "Removing OMEN MAX 45L LCD system files..."
+    systemctl --user --machine="$TARGET_USER@.host" disable --now omen-max-45l-lcd.service 2>/dev/null || true
     rm -f "$BIN_DST" "$UDEV_DST"
     rm -f "$TARGET_HOME/.local/share/applications/omen-max-45l-lcd.desktop"
+    rm -f "$TARGET_HOME/.config/systemd/user/default.target.wants/omen-max-45l-lcd.service"
     rm -f "$TARGET_HOME/.config/systemd/user/omen-max-45l-lcd.service"
     udevadm control --reload-rules
     udevadm trigger --subsystem-match=hidraw || true
@@ -73,10 +75,18 @@ install -m 0644 -o "$TARGET_USER" -g "$TARGET_USER" \
 
 echo "==> Installing systemd user service for $TARGET_USER"
 UNIT_DIR="$TARGET_HOME/.config/systemd/user"
-install -d -o "$TARGET_USER" -g "$TARGET_USER" "$UNIT_DIR"
+WANTS_DIR="$UNIT_DIR/default.target.wants"
+install -d -o "$TARGET_USER" -g "$TARGET_USER" "$UNIT_DIR" "$WANTS_DIR"
 install -m 0644 -o "$TARGET_USER" -g "$TARGET_USER" \
     "$SCRIPT_DIR/systemd/omen-max-45l-lcd.service" \
     "$UNIT_DIR/omen-max-45l-lcd.service"
+ln -sfn "../omen-max-45l-lcd.service" "$WANTS_DIR/omen-max-45l-lcd.service"
+chown -h "$TARGET_USER:$TARGET_USER" "$WANTS_DIR/omen-max-45l-lcd.service"
+
+# Also reload & start immediately if user systemd session is active
+if systemctl --user --machine="$TARGET_USER@.host" daemon-reload 2>/dev/null; then
+    systemctl --user --machine="$TARGET_USER@.host" enable --now omen-max-45l-lcd.service 2>/dev/null || true
+fi
 
 cat <<EOF
 

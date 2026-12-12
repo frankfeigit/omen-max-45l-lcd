@@ -17,7 +17,14 @@ from .config import (
     normalize_hex,
     save_config,
 )
-from .daemon import apply_once, is_user_service_active, reload_user_service
+from .daemon import (
+    apply_once,
+    enable_and_start_user_service,
+    is_user_service_active,
+    is_user_service_enabled,
+    reload_user_service,
+    stop_and_disable_user_service,
+)
 from .protocol import probe_hardware
 from .sensors import TelemetryCollector
 from .themes import apply_circular_preview_mask, render_frame_for_config
@@ -416,11 +423,14 @@ def launch_gui() -> int:
             def _worker():
                 info = probe_hardware()
                 svc_active = is_user_service_active(SERVICE_UNIT)
-                GLib.idle_add(self._apply_hardware_status, info, svc_active)
+                svc_enabled = is_user_service_enabled(SERVICE_UNIT)
+                GLib.idle_add(self._apply_hardware_status, info, svc_active, svc_enabled)
 
             threading.Thread(target=_worker, daemon=True).start()
 
-        def _apply_hardware_status(self, info: dict[str, Any], svc_active: bool):
+        def _apply_hardware_status(
+            self, info: dict[str, Any], svc_active: bool, svc_enabled: bool
+        ):
             for cls in ("status-ok", "status-warn", "status-err"):
                 self.lbl_hw_status.remove_css_class(cls)
 
@@ -442,36 +452,27 @@ def launch_gui() -> int:
                     self.lbl_hw_status.add_css_class("status-warn")
                     self.lbl_fw.set_text("Run 'sudo ./install.sh' to install udev permissions.")
 
-            if svc_active:
-                self.lbl_service.set_text("Background daemon: Running (auto-updates LCD)")
+            if svc_active and svc_enabled:
+                self.lbl_service.set_text("Background daemon: Running (auto-starts on reboot)")
                 self.btn_svc_toggle.set_label("Stop Background Service")
+            elif svc_active:
+                self.lbl_service.set_text("Background daemon: Running (auto-start on reboot OFF)")
+                self.btn_svc_toggle.set_label("Enable Auto-Start on Reboot")
             else:
                 self.lbl_service.set_text("Background daemon: Stopped")
-                self.btn_svc_toggle.set_label("Start Background Service")
+                self.btn_svc_toggle.set_label("Enable & Start Background Service")
             return False
 
         def _toggle_service(self):
             active = is_user_service_active(SERVICE_UNIT)
-            action = "stop" if active else "start"
+            enabled = is_user_service_enabled(SERVICE_UNIT)
 
             def _worker():
                 save_config(self.cfg)
-                subprocess.run(["systemctl", "--user", "daemon-reload"], check=False)
-                res = subprocess.run(
-                    ["systemctl", "--user", action, SERVICE_UNIT],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
-                msg = (
-                    "Background service stopped."
-                    if action == "stop"
-                    else (
-                        "Background service started!"
-                        if res.returncode == 0
-                        else f"Service error: {(res.stderr or res.stdout).strip()}"
-                    )
-                )
+                if active and enabled:
+                    _ok, msg = stop_and_disable_user_service(SERVICE_UNIT, disable=True)
+                else:
+                    _ok, msg = enable_and_start_user_service(SERVICE_UNIT)
                 GLib.idle_add(self.lbl_feedback.set_text, msg)
                 self._refresh_hardware_status()
 
@@ -484,16 +485,33 @@ def launch_gui() -> int:
             def _worker():
                 try:
                     if is_user_service_active(SERVICE_UNIT):
+                        if not is_user_service_enabled(SERVICE_UNIT):
+                            enable_and_start_user_service(SERVICE_UNIT)
                         reload_user_service(SERVICE_UNIT)
                         GLib.idle_add(
                             self.lbl_feedback.set_text,
-                            "Saved & pushed live to background daemon!",
+                            "Saved & pushed live to background daemon (auto-starts on reboot)!",
                         )
+                        self._refresh_hardware_status()
+                    elif self.cfg.get("mode") != "off":
+                        ok, msg = enable_and_start_user_service(SERVICE_UNIT)
+                        if ok:
+                            GLib.idle_add(
+                                self.lbl_feedback.set_text,
+                                "Applied! Background daemon enabled & running (auto-starts on reboot).",
+                            )
+                            self._refresh_hardware_status()
+                        else:
+                            n_bytes, n_pkts = apply_once(self.cfg)
+                            GLib.idle_add(
+                                self.lbl_feedback.set_text,
+                                f"Sent 1 frame ({n_bytes} B / {n_pkts} pkts). Service error: {msg}",
+                            )
                     else:
                         n_bytes, n_pkts = apply_once(self.cfg)
                         GLib.idle_add(
                             self.lbl_feedback.set_text,
-                            f"Sent to LCD ({n_bytes} B / {n_pkts} HID packets). Start service for live updates.",
+                            f"LCD turned off ({n_bytes} B / {n_pkts} HID packets).",
                         )
                 except Exception as exc:
                     GLib.idle_add(self.lbl_feedback.set_text, f"Apply failed: {exc}")

@@ -11,7 +11,13 @@ from pathlib import Path
 from typing import Any
 
 from .config import CONFIG_PATH, load_config
-from .protocol import DeviceLock, OmenLCD, encode_jpeg_frame
+from .protocol import (
+    DeviceLock,
+    OmenLCD,
+    clear_runtime_state,
+    encode_jpeg_frame,
+    write_runtime_state,
+)
 from .sensors import TelemetryCollector
 from .themes import load_gif_frames, load_static_image, render_frame_for_config
 
@@ -27,6 +33,62 @@ def is_user_service_active(unit: str = "omen-max-45l-lcd.service") -> bool:
         return res.returncode == 0
     except Exception:
         return False
+
+
+def is_user_service_enabled(unit: str = "omen-max-45l-lcd.service") -> bool:
+    """Return True if the user systemd service is enabled to auto-start on boot/login."""
+    try:
+        res = subprocess.run(
+            ["systemctl", "--user", "is-enabled", "--quiet", unit],
+            check=False,
+            timeout=2.0,
+        )
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
+def enable_and_start_user_service(unit: str = "omen-max-45l-lcd.service") -> tuple[bool, str]:
+    """Enable the user systemd service for auto-start on reboot and start it now."""
+    try:
+        subprocess.run(["systemctl", "--user", "daemon-reload"], check=False, timeout=5.0)
+        res = subprocess.run(
+            ["systemctl", "--user", "enable", "--now", unit],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10.0,
+        )
+        if res.returncode == 0:
+            return True, "Background service enabled (auto-starts on reboot) & running."
+        return False, (res.stderr or res.stdout).strip() or f"exit code {res.returncode}"
+    except Exception as exc:
+        return False, str(exc)
+
+
+def stop_and_disable_user_service(
+    unit: str = "omen-max-45l-lcd.service",
+    disable: bool = False,
+) -> tuple[bool, str]:
+    """Stop (and optionally disable) the user systemd service."""
+    args = ["systemctl", "--user", "disable", "--now", unit] if disable else ["systemctl", "--user", "stop", unit]
+    try:
+        res = subprocess.run(
+            args,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10.0,
+        )
+        if res.returncode == 0:
+            return True, (
+                "Background service stopped & auto-start disabled."
+                if disable
+                else "Background service stopped."
+            )
+        return False, (res.stderr or res.stdout).strip() or f"exit code {res.returncode}"
+    except Exception as exc:
+        return False, str(exc)
 
 
 def reload_user_service(unit: str = "omen-max-45l-lcd.service") -> bool:
@@ -90,6 +152,7 @@ def run_daemon(
     last_frame_at: float = 0.0
     last_claim_at: float = 0.0
     started = time.monotonic()
+    clock_offset = time.time() - started
 
     # Media caches to avoid re-decoding images/GIFs on every tick
     cached_static_key: tuple[str, str, int, int] | None = None
@@ -100,6 +163,7 @@ def run_daemon(
 
     def _close_hw():
         nonlocal lcd, lock, last_brightness
+        clear_runtime_state()
         if lcd is not None:
             try:
                 lcd.close()
@@ -146,10 +210,26 @@ def run_daemon(
             keepalive = float(cfg.get("keepalive_sec", 20.0))
 
             try:
+                # Detect wake from suspend/hibernate: wall clock jumps relative to monotonic
+                cur_offset = time.time() - time.monotonic()
+                if abs(cur_offset - clock_offset) > 5.0:
+                    clock_offset = cur_offset
+                    if lcd is not None:
+                        print("omen-lcd: system resume detected; reconnecting LCD", flush=True)
+                        _close_hw()
+                        time.sleep(1.0)
+
                 if lcd is None:
                     lock = DeviceLock(blocking=True)
                     lock.__enter__()
-                    lcd = OmenLCD(path=device_path, auto_claim=True)
+                    lcd = OmenLCD(path=device_path, auto_claim=False)
+                    fw: list[str] = []
+                    try:
+                        fw = lcd.identify()
+                    except Exception:
+                        pass
+                    lcd.claim()
+                    write_runtime_state(lcd.path, fw)
                     last_claim_at = time.monotonic()
                     last_brightness = None
                     last_frame_at = 0.0

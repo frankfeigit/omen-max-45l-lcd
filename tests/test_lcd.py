@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from PIL import Image
 
@@ -21,11 +23,17 @@ from omen_lcd.protocol import (
     REPORT_CMD_LEN,
     REPORT_DATA_ID,
     REPORT_DATA_LEN,
+    DeviceInfo,
+    DeviceLock,
     build_brightness_packet,
     build_claim_packet,
     build_frame_packets,
     build_identify_packet,
+    clear_runtime_state,
     encode_jpeg_frame,
+    probe_hardware,
+    read_runtime_state,
+    write_runtime_state,
 )
 from omen_lcd.sensors import SystemMetrics, format_temp, read_cpu_temp_c
 from omen_lcd.themes import (
@@ -183,6 +191,34 @@ class ConfigAndThemeTests(unittest.TestCase):
             self.assertEqual(len(frames), 2)
             self.assertEqual(frames[0][0].size, (LCD_SIZE, LCD_SIZE))
             self.assertAlmostEqual(frames[0][1], 0.12, places=2)
+
+
+    def test_probe_does_not_deadlock_when_daemon_holds_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": tmp}):
+                fake_dev = DeviceInfo(
+                    hidraw_path="/dev/hidraw5",
+                    sysfs_path="/sys/class/hidraw/hidraw5/device",
+                    hid_name="LCD-PUMP",
+                    serial="00000055FA92",
+                    phys="usb-test/input1",
+                    readable=True,
+                    writable=True,
+                    firmware_lines=[],
+                )
+                with DeviceLock(blocking=True):
+                    write_runtime_state("/dev/hidraw5", ["FW-1.2.3"])
+                    self.assertEqual(read_runtime_state()["firmware"], ["FW-1.2.3"])
+                    with mock.patch("omen_lcd.protocol.discover_lcd_hidraw", return_value=[fake_dev]):
+                        res = probe_hardware()
+                clear_runtime_state()
+                self.assertIsNone(read_runtime_state())
+
+        self.assertTrue(res["found"])
+        dev = res["devices"][0]
+        self.assertTrue(dev["in_use_by_daemon"])
+        self.assertEqual(dev["firmware"], ["FW-1.2.3"])
+        self.assertIsNone(dev["error"])
 
 
 if __name__ == "__main__":

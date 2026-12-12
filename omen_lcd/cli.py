@@ -16,7 +16,13 @@ from .config import (
     normalize_hex,
     save_config,
 )
-from .daemon import apply_once, is_user_service_active, reload_user_service, run_daemon
+from .daemon import (
+    apply_once,
+    is_user_service_active,
+    is_user_service_enabled,
+    reload_user_service,
+    run_daemon,
+)
 from .protocol import DeviceLock, OmenLCD, probe_hardware
 from .sensors import TelemetryCollector
 from .themes import apply_circular_preview_mask, render_frame_for_config
@@ -31,6 +37,7 @@ def _cmd_probe(args) -> int:
         payload = {
             "hardware": hw,
             "service_active": is_user_service_active(),
+            "service_enabled": is_user_service_enabled(),
             "sensors": {
                 "cpu_temp_c": metrics.cpu_temp_c,
                 "cpu_usage_pct": metrics.cpu_usage_pct,
@@ -63,7 +70,12 @@ def _cmd_probe(args) -> int:
             elif dev["error"]:
                 print(f"Note         : {dev['error']}")
 
-    print(f"User Service : {'active' if is_user_service_active() else 'inactive'}")
+    svc_active = is_user_service_active()
+    svc_enabled = is_user_service_enabled()
+    print(
+        f"User Service : {'active' if svc_active else 'inactive'} "
+        f"(auto-start on reboot: {'enabled' if svc_enabled else 'DISABLED'})"
+    )
     print("\n=== Live System Telemetry ===")
     cpu_t = f"{metrics.cpu_temp_c:.1f} °C" if metrics.cpu_temp_c is not None else "N/A"
     cpu_f = f"{metrics.cpu_freq_ghz:.2f} GHz" if metrics.cpu_freq_ghz is not None else "N/A"

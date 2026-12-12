@@ -18,6 +18,7 @@ import errno
 import fcntl
 import glob
 import io
+import json
 import math
 import os
 import select
@@ -220,6 +221,51 @@ def _lock_path() -> Path:
     return Path(f"/tmp/omen-max-45l-lcd-{os.getuid()}.lock")
 
 
+def _state_path() -> Path:
+    runtime_dir = os.environ.get("XDG_RUNTIME_DIR")
+    if runtime_dir and os.path.isdir(runtime_dir):
+        return Path(runtime_dir) / "omen-max-45l-lcd.state.json"
+    return Path(f"/tmp/omen-max-45l-lcd-{os.getuid()}.state.json")
+
+
+def write_runtime_state(hidraw_path: str, firmware_lines: list[str]) -> None:
+    """Publish active daemon device metadata so probes never block on DeviceLock."""
+    path = _state_path()
+    tmp = path.with_suffix(".json.tmp")
+    payload = {
+        "pid": os.getpid(),
+        "hidraw_path": hidraw_path,
+        "firmware": list(firmware_lines),
+        "updated_at": time.time(),
+    }
+    try:
+        tmp.write_text(json.dumps(payload), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def read_runtime_state() -> dict[str, Any] | None:
+    """Read active daemon metadata if present."""
+    path = _state_path()
+    try:
+        if path.is_file():
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+    except (OSError, json.JSONDecodeError):
+        pass
+    return None
+
+
+def clear_runtime_state() -> None:
+    """Remove runtime state file on daemon shutdown."""
+    try:
+        _state_path().unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 class DeviceLock:
     """Advisory file lock so CLI, GUI, and systemd service never interleave USB packets."""
 
@@ -357,17 +403,27 @@ class OmenLCD:
 
 
 def probe_hardware() -> dict[str, Any]:
-    """Read-only probe of HP OMEN LCD hardware, permissions, and firmware identity."""
+    """Read-only probe of HP OMEN LCD hardware, permissions, and firmware identity.
+
+    Uses a non-blocking DeviceLock so probing (from CLI or GUI) never deadlocks
+    while the background systemd daemon holds the HID device open.
+    """
     devices = discover_lcd_hidraw()
     results: list[dict[str, Any]] = []
     for dev in devices:
         fw: list[str] = []
         error: str | None = None
+        in_use_by_daemon = False
         if dev.readable and dev.writable:
             try:
-                with DeviceLock(blocking=True):
+                with DeviceLock(blocking=False):
                     with OmenLCD(dev.hidraw_path, auto_claim=False) as lcd:
                         fw = lcd.identify()
+            except BlockingIOError:
+                in_use_by_daemon = True
+                state = read_runtime_state()
+                if state and state.get("hidraw_path") == dev.hidraw_path:
+                    fw = list(state.get("firmware") or [])
             except Exception as exc:
                 error = str(exc)
         else:
@@ -382,6 +438,7 @@ def probe_hardware() -> dict[str, Any]:
                 "phys": dev.phys,
                 "readable": dev.readable,
                 "writable": dev.writable,
+                "in_use_by_daemon": in_use_by_daemon,
                 "firmware": fw,
                 "error": error,
             }

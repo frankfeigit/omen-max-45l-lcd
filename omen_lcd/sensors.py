@@ -52,9 +52,11 @@ class NvidiaTelemetry:
         self._lib = None
         self._handle = None
         self._name: str | None = None
+        self._last_init_attempt: float = 0.0
         self._init_nvml()
 
     def _init_nvml(self) -> None:
+        self._last_init_attempt = time.monotonic()
         for soname in ("libnvidia-ml.so.1", "libnvidia-ml.so"):
             try:
                 lib = ctypes.CDLL(soname)
@@ -79,6 +81,8 @@ class NvidiaTelemetry:
         self,
     ) -> tuple[str | None, float | None, float | None, float | None, float | None, float | None]:
         """Return (name, temp_c, usage_pct, power_w, vram_used_gib, vram_total_gib)."""
+        if self._lib is None and (time.monotonic() - self._last_init_attempt) >= 15.0:
+            self._init_nvml()
         if self._lib is not None and self._handle is not None:
             temp_c: float | None = None
             usage_pct: float | None = None
