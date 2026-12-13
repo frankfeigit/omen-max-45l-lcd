@@ -2,7 +2,7 @@
 Type=Application
 Name=OMEN MAX 45L LCD Control
 Comment=Control the CPU cooler round LCD display on HP OMEN MAX 45L
-Exec=/usr/local/bin/omen-lcd gui
+Exec=env GSK_RENDERER=cairo GDK_DISABLE=vulkan,gl /usr/local/bin/omen-lcd gui
 Icon=video-display
 Terminal=false
 Categories=Settings;HardwareSettings;System;Monitor;

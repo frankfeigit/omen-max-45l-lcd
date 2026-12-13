@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import os
 import subprocess
 import threading
 import time
@@ -53,7 +54,19 @@ PRESET_LABELS: list[tuple[str, str, str, str]] = [
 SERVICE_UNIT = "omen-max-45l-lcd.service"
 
 
+def _configure_cpu_rendering() -> None:
+    """Force GTK4 to use CPU Cairo software rendering instead of Vulkan/OpenGL.
+
+    Prevents the settings window from creating a Vulkan C+G context on the
+    NVIDIA GPU (which would consume VRAM and show up as a python3 compute app
+    in nvidia-smi, blocking exclusive-mode CUDA training/preflight checks).
+    """
+    os.environ.setdefault("GSK_RENDERER", "cairo")
+    os.environ.setdefault("GDK_DISABLE", "vulkan,gl")
+
+
 def _import_gtk():
+    _configure_cpu_rendering()
     import gi
 
     gi.require_version("Gtk", "4.0")

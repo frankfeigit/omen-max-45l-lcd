@@ -220,6 +220,14 @@ class ConfigAndThemeTests(unittest.TestCase):
         self.assertEqual(dev["firmware"], ["FW-1.2.3"])
         self.assertIsNone(dev["error"])
 
+    def test_gui_defaults_to_cpu_cairo_rendering(self):
+        from omen_lcd.gui import _configure_cpu_rendering
+
+        with mock.patch.dict(os.environ, {}, clear=True):
+            _configure_cpu_rendering()
+            self.assertEqual(os.environ.get("GSK_RENDERER"), "cairo")
+            self.assertEqual(os.environ.get("GDK_DISABLE"), "vulkan,gl")
+
 
 if __name__ == "__main__":
     unittest.main()
